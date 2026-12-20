@@ -1,0 +1,45 @@
+using Booking.Api.Data;
+using Booking.Api.Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace Booking.Api.Features.Admin;
+
+// Test-support endpoints for load tests. Only mapped when Admin:Enabled is true.
+public static class AdminEndpoints
+{
+    public static IEndpointRouteBuilder MapAdmin(this IEndpointRouteBuilder app)
+    {
+        var g = app.MapGroup("/api/v1/admin").WithTags("Admin (test support)");
+
+        g.MapPost("/reset", async (BookingDbContext db, CancellationToken ct) =>
+        {
+            await db.Payments.ExecuteDeleteAsync(ct);
+            await db.Bookings.ExecuteDeleteAsync(ct);
+            await db.SeatHolds.ExecuteDeleteAsync(ct);
+            await db.Seats.ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SeatStatus.Available), ct);
+            return Results.NoContent();
+        });
+
+        // The number the whole project is about: seats with more than one active booking.
+        g.MapGet("/stats", async (BookingDbContext db, CancellationToken ct) =>
+        {
+            var active = db.Bookings.Where(b => b.Status != BookingStatus.Cancelled);
+            var totalBookings = await active.CountAsync(ct);
+            var perSeat = await active
+                .GroupBy(b => b.SeatId)
+                .Select(g => new { SeatId = g.Key, Count = g.Count() })
+                .Where(x => x.Count > 1)
+                .ToListAsync(ct);
+
+            return Results.Ok(new
+            {
+                totalBookings,
+                doubleBookedSeats = perSeat.Count,
+                extraBookings = perSeat.Sum(x => x.Count - 1),
+                worstSeat = perSeat.OrderByDescending(x => x.Count).FirstOrDefault()
+            });
+        });
+
+        return app;
+    }
+}
