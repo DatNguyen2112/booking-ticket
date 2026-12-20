@@ -1,5 +1,7 @@
 using Booking.Api.Data;
 using Booking.Api.Domain;
+using Booking.Api.Features.Holds;
+using Booking.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace Booking.Api.Features.Admin;
@@ -11,8 +13,9 @@ public static class AdminEndpoints
     {
         var g = app.MapGroup("/api/v1/admin").WithTags("Admin (test support)");
 
-        g.MapPost("/reset", async (BookingDbContext db, CancellationToken ct) =>
+        g.MapPost("/reset", async (BookingDbContext db, SeatHoldStore holds, CancellationToken ct) =>
         {
+            await holds.FlushAllHoldsAsync();
             await db.Payments.ExecuteDeleteAsync(ct);
             await db.Bookings.ExecuteDeleteAsync(ct);
             await db.SeatHolds.ExecuteDeleteAsync(ct);
@@ -39,6 +42,9 @@ public static class AdminEndpoints
                 worstSeat = perSeat.OrderByDescending(x => x.Count).FirstOrDefault()
             });
         });
+
+        g.MapPost("/expire-holds", async (HoldExpiryService svc, CancellationToken ct) =>
+            Results.Ok(new { released = await svc.SweepAsync(ct) }));
 
         return app;
     }
