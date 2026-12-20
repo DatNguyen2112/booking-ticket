@@ -9,9 +9,11 @@ public sealed record BookSeatResponse(Guid BookingId, Guid SeatId, string UserId
 
 public static class NaiveBookingEndpoints
 {
-    // STEP 1 BASELINE: intentionally broken. Check-then-act with no locking and
-    // no concurrency token, so concurrent requests for the same seat can all pass
-    // the "is it available?" check before any of them writes.
+    // STEP 1 BASELINE: intentionally broken. Check-then-act with no locking, so
+    // concurrent requests for the same seat can all pass the "is it available?"
+    // check before any of them writes. Since step 2 the seat has an xmin row version,
+    // so this endpoint updates the seat with ExecuteUpdate to bypass it on purpose.
+    // The unique index on active bookings still catches the duplicates, as errors.
     public static IEndpointRouteBuilder MapNaiveBooking(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/v1/naive/seats/{seatId:guid}/book", BookAsync)
@@ -36,7 +38,8 @@ public static class NaiveBookingEndpoints
             return Results.Conflict(new { error = "seat_not_available" });
 
         // 2. Act (another request may have done the same thing in between)
-        seat.Status = SeatStatus.Booked;
+        await db.Seats.Where(s => s.Id == seatId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SeatStatus.Booked), ct);
         var booking = new SeatBooking
         {
             Id = Guid.CreateVersion7(),

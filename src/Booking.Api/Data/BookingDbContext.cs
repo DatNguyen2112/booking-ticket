@@ -25,6 +25,7 @@ public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options)
             e.Property(x => x.Row).HasMaxLength(5);
             e.Property(x => x.Price).HasPrecision(12, 2);
             e.HasIndex(x => new { x.EventId, x.Row, x.Number }).IsUnique();
+            e.Property(x => x.Version).IsRowVersion();
         });
 
         b.Entity<SeatHold>(e =>
@@ -39,9 +40,12 @@ public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options)
         {
             e.ToTable("bookings");
             e.Property(x => x.UserId).HasMaxLength(100);
-            // Deliberately NOT unique in step 1, so the race condition can produce
-            // real double bookings that the load test can count.
-            e.HasIndex(x => x.SeatId);
+            // Last line of defense: at most one active booking per seat, enforced by
+            // the database even if application code gets the concurrency wrong.
+            e.HasIndex(x => x.SeatId)
+                .IsUnique()
+                .HasFilter($"\"Status\" <> {(int)BookingStatus.Cancelled}")
+                .HasDatabaseName("ux_bookings_seat_active");
         });
 
         b.Entity<Payment>(e =>

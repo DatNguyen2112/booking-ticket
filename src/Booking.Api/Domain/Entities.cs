@@ -25,8 +25,10 @@ public sealed class Seat
     public decimal Price { get; set; }
     public SeatStatus Status { get; set; }
 
-    // No concurrency token yet. Step 2 maps PostgreSQL's xmin system column as a
-    // row version to demonstrate optimistic concurrency.
+    // Maps to PostgreSQL's xmin system column (no real column is created).
+    // xmin changes on every UPDATE, so EF Core adds "WHERE xmin = @original" to
+    // updates and throws DbUpdateConcurrencyException when another writer got there first.
+    public uint Version { get; set; }
 }
 
 public sealed class SeatHold

@@ -11,11 +11,13 @@ Redis, RabbitMQ (MassTransit), Mailpit, k6, Docker Compose.
 | Step | What | State |
 |---|---|---|
 | 1 | Skeleton + deliberately racy booking endpoint + k6 baseline | ✅ done, [results](docs/step1-baseline.md) |
-| 2 | Redis seat holds (10 min TTL), optimistic `xmin` vs pessimistic `FOR UPDATE`, measured | ⏳ next |
-| 3 | Idempotent payment callback (`Idempotency-Key`) + outbox so confirmation emails are never lost | ⏳ |
+| 2 | Redis seat holds (10 min TTL), optimistic `xmin` vs pessimistic `FOR UPDATE`, measured | ✅ done, [results](docs/step2-concurrency.md) |
+| 3 | Idempotent payment callback (`Idempotency-Key`) + outbox so confirmation emails are never lost | ⏳ next |
 | 4 | Write-up, architecture diagram, CI | ⏳ |
 
-**Baseline result:** 10 of 13 runs double-booked one seat, with up to 221 bookings for a single seat.
+**Before:** 10 of 13 runs double-booked one seat, with up to 221 bookings for a single seat.
+**After:** optimistic, pessimistic and Redis-hold approaches each pass 10 of 10 runs with zero double
+bookings and zero errors. Optimistic p95 is 126 ms vs 462 ms for pessimistic, and a Redis hold answers in 34 ms.
 
 ## Run it
 
@@ -24,7 +26,10 @@ docker compose up -d --build          # API on http://localhost:8080, Mailpit UI
 curl localhost:8080/api/v1/events/11111111-1111-1111-1111-111111111111/seats
 
 # Load test: 500 concurrent requests for seat A1, repeated 10 times
-./loadtests/run.sh naive 10
+./loadtests/run.sh naive 10          # or: optimistic | pessimistic | hold
+
+# Integration tests (needs Docker for Testcontainers)
+dotnet test
 ```
 
 On Windows, run the k6 test directly:
@@ -46,9 +51,14 @@ dotnet run --project src/Booking.Api     # uses appsettings.json -> localhost:54
 |---|---|---|
 | GET | `/api/v1/events` | |
 | GET | `/api/v1/events/{eventId}/seats` | |
-| POST | `/api/v1/naive/seats/{seatId}/book` | body `{ "userId": "..." }`, **racy on purpose** |
+| POST | `/api/v1/seats/{seatId}/hold` | body `{ "userId": "..." }`, holds the seat for 10 minutes (Redis) |
+| DELETE | `/api/v1/seats/{seatId}/hold?userId=...` | release your hold |
+| POST | `/api/v1/optimistic/seats/{seatId}/book` | `xmin` row version, conflict returns 409 |
+| POST | `/api/v1/pessimistic/seats/{seatId}/book` | `SELECT ... FOR UPDATE` |
+| POST | `/api/v1/naive/seats/{seatId}/book` | **racy on purpose** (kept for comparison) |
 | POST | `/api/v1/admin/reset` | test support, Development only |
 | GET | `/api/v1/admin/stats` | counts double-booked seats, Development only |
+| POST | `/api/v1/admin/expire-holds` | runs the hold expiry sweep now, Development only |
 
 The seed data creates one event (`11111111-1111-1111-1111-111111111111`) with 200 seats
 (rows A to J, 20 seats each). Seat ids are deterministic: A1 is `00000000-0000-0000-0001-000000000001`.

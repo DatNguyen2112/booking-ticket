@@ -99,6 +99,12 @@ namespace Booking.Api.Data.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
                     b.HasKey("Id");
 
                     b.HasIndex("EventId", "Row", "Number")
@@ -129,7 +135,10 @@ namespace Booking.Api.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("SeatId");
+                    b.HasIndex("SeatId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_bookings_seat_active")
+                        .HasFilter("\"Status\" <> 2");
 
                     b.ToTable("bookings", (string)null);
                 });

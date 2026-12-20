@@ -1,8 +1,8 @@
 // 500 virtual users try to book the SAME seat at the same moment.
-// A correct system creates exactly 1 booking. The step 1 baseline will not.
+// A correct system creates exactly 1 booking (or hold). The step 1 baseline will not.
 //
-//   docker compose --profile loadtest run --rm k6 run /scripts/double-booking.js
-//   ENDPOINT=naive (default) | later steps add optimistic, pessimistic
+//   docker compose --profile loadtest run --rm -e ENDPOINT=optimistic k6 run /scripts/double-booking.js
+//   ENDPOINT = naive (default) | optimistic | pessimistic | hold
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter } from 'k6/metrics';
@@ -27,7 +27,19 @@ export const options = {
     },
   },
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
+  thresholds: {
+    booking_created: ['count==1'], // exactly one winner
+    booking_error: ['count==0'],   // losers get a clean 409, not a 500
+  },
 };
+
+const PATHS = {
+  naive: `/api/v1/naive/seats/${SEAT_ID}/book`,
+  optimistic: `/api/v1/optimistic/seats/${SEAT_ID}/book`,
+  pessimistic: `/api/v1/pessimistic/seats/${SEAT_ID}/book`,
+  hold: `/api/v1/seats/${SEAT_ID}/hold`,
+};
+if (!PATHS[ENDPOINT]) throw new Error(`unknown ENDPOINT ${ENDPOINT}`);
 
 export function setup() {
   const res = http.post(`${BASE_URL}/api/v1/admin/reset`);
@@ -36,14 +48,14 @@ export function setup() {
 
 export default function () {
   const res = http.post(
-    `${BASE_URL}/api/v1/${ENDPOINT}/seats/${SEAT_ID}/book`,
+    `${BASE_URL}${PATHS[ENDPOINT]}`,
     JSON.stringify({ userId: `user-${__VU}` }),
     { headers: { 'Content-Type': 'application/json' } },
   );
-  if (res.status === 201) booked.add(1);
+  if (res.status === 201 || res.status === 200) booked.add(1);
   else if (res.status === 409) rejected.add(1);
   else failed.add(1);
-  check(res, { 'status is 201 or 409': (r) => r.status === 201 || r.status === 409 });
+  check(res, { 'status is 2xx or 409': (r) => (r.status >= 200 && r.status < 300) || r.status === 409 });
 }
 
 export function teardown() {
@@ -66,7 +78,7 @@ function textSummary(data) {
   return [
     '',
     `=== ${ENDPOINT} | ${VUS} concurrent requests for one seat ===`,
-    `201 Created : ${v('booking_created', 'count')}`,
+    `succeeded   : ${v('booking_created', 'count')}`,
     `409 Conflict: ${v('booking_rejected', 'count')}`,
     `errors      : ${v('booking_error', 'count')}`,
     `latency p50 : ${v('http_req_duration', 'p(50)').toFixed(1)} ms`,
