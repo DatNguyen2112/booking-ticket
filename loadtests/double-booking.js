@@ -30,6 +30,7 @@ export const options = {
   thresholds: {
     booking_created: ['count==1'], // exactly one winner
     booking_error: ['count==0'],   // losers get a clean 409, not a 500
+    checks: ['rate==1'],           // includes "zero double bookings" from teardown
   },
 };
 
