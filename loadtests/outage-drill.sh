@@ -30,6 +30,7 @@ SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -XPOST "$B/api/v1/payments/callback" \
   -H 'Content-Type: application/json' -H "Idempotency-Key: pay-$BK" -H "X-Signature: $SIG" -d "$BODY")
 echo "payment callback while broker is down -> HTTP $CODE"
+[ "$CODE" = "200" ] || { echo "FAIL: expected 200"; docker compose start rabbitmq >/dev/null; exit 1; }
 sleep 2
 echo "during outage: $(stats), emails in Mailpit=$(emails)"
 
@@ -43,4 +44,8 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 echo "after recovery: $(stats), emails in Mailpit=$(emails)"
+if [ "$(emails)" -ne 1 ]; then
+  echo "FAIL: expected exactly 1 email, got $(emails)"
+  exit 1
+fi
 echo "email delivered $(( $(date +%s) - START ))s after RabbitMQ was started"

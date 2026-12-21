@@ -22,7 +22,10 @@ export const options = {
     retry_storm: { executor: 'per-vu-iterations', vus: VUS, iterations: 1, maxDuration: '60s' },
   },
   summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
-  thresholds: { callback_error: ['count==0'] },
+  thresholds: {
+    callback_error: ['count==0'],
+    checks: ['rate==1'], // includes "exactly 1 payment" and "exactly 1 email" from teardown
+  },
 };
 
 export function setup() {

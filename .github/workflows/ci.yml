@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore -c Release -warnaserror
+
+      - name: Test (Testcontainers: Postgres, Redis, RabbitMQ, Mailpit)
+        run: dotnet test --no-build -c Release --logger "trx;LogFileName=results.trx" --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
+
+  load-smoke:
+    name: Docker Compose + k6 smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: test
+    env:
+      VUS: "100"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the stack
+        run: docker compose up -d --build --wait postgres redis rabbitmq mailpit && docker compose up -d --build api
+
+      - name: Wait for the API
+        run: |
+          for i in $(seq 1 60); do
+            curl -fs http://localhost:8080/health && exit 0
+            sleep 2
+          done
+          docker compose logs api
+          exit 1
+
+      - name: k6 same-seat burst (optimistic, pessimistic, hold)
+        run: |
+          chmod 777 loadtests/results
+          for e in optimistic pessimistic hold; do
+            docker run --rm --network host -e BASE_URL=http://localhost:8080 -e ENDPOINT=$e -e VUS=$VUS \
+              -v "$PWD/loadtests:/scripts" grafana/k6:latest run -q /scripts/double-booking.js
+          done
+
+      - name: k6 payment retry storm
+        run: |
+          docker run --rm --network host -e VUS=$VUS \
+            -v "$PWD/loadtests:/scripts" grafana/k6:latest run -q /scripts/callback-storm.js
+
+      - name: RabbitMQ outage drill
+        run: OUTAGE_SECONDS=5 ./loadtests/outage-drill.sh
+
+      - name: API logs on failure
+        if: failure()
+        run: docker compose logs api
