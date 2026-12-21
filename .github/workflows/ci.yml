@@ -27,7 +27,7 @@ jobs:
       - name: Build
         run: dotnet build --no-restore -c Release -warnaserror
 
-      - name: Test (Testcontainers: Postgres, Redis, RabbitMQ, Mailpit)
+      - name: "Test (Testcontainers: Postgres, Redis, RabbitMQ, Mailpit)"
         run: dotnet test --no-build -c Release --logger "trx;LogFileName=results.trx" --results-directory TestResults
 
       - name: Upload test results
