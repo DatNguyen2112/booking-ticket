@@ -5,7 +5,13 @@ namespace Booking.Api.Infrastructure;
 // Redis is the source of truth for "who holds this seat right now".
 // SET key value NX EX ttl is atomic: of 500 concurrent callers exactly one gets the key,
 // and the key disappears by itself when the TTL runs out.
-public sealed class SeatHoldStore(IConnectionMultiplexer redis)
+public interface ISeatHoldStore
+{
+    Task<string?> GetOwnerAsync(Guid seatId);
+    Task<bool> ReleaseAsync(Guid seatId, string userId);
+}
+
+public sealed class SeatHoldStore(IConnectionMultiplexer redis) : ISeatHoldStore
 {
     private const string ReleaseIfOwnerScript = """
         if redis.call('GET', KEYS[1]) == ARGV[1] then
