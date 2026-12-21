@@ -1,32 +1,21 @@
 using Booking.Api.Domain;
-using Booking.Api.Infrastructure;
+using Booking.Api.Features.Booking.Services;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Booking.Api.Features.Booking;
 
 public static class BookingRules
 {
-    public enum Decision { Allowed, NotAvailable, HeldByOther }
-
-    // A seat can be booked if it is Available, or Held by the same user.
-    public static async Task<Decision> CanBookAsync(Seat seat, string userId, SeatHoldStore holds)
+    // Returns null when the seat may be booked, otherwise the rejection.
+    // Available: yes. Held: only when the caller's hold was verified. Booked: no.
+    public static BookingOutcome? Check(Seat seat, BookSeatCommand cmd) => seat.Status switch
     {
-        switch (seat.Status)
-        {
-            case SeatStatus.Available:
-                // Respect a live Redis hold even if Postgres hasn't caught up yet.
-                var owner = await holds.GetOwnerAsync(seat.Id);
-                return owner is null || owner == userId ? Decision.Allowed : Decision.HeldByOther;
-            case SeatStatus.Held:
-                return await holds.GetOwnerAsync(seat.Id) == userId ? Decision.Allowed : Decision.HeldByOther;
-            default:
-                return Decision.NotAvailable;
-        }
-    }
-
-    public static IResult ToConflict(Decision d) => Results.Conflict(new
-    {
-        error = d == Decision.HeldByOther ? "seat_held" : "seat_not_available"
-    });
+        SeatStatus.Available => null,
+        SeatStatus.Held when cmd.HoldVerified => null,
+        SeatStatus.Held => BookingOutcome.SeatHeld,
+        _ => BookingOutcome.SeatNotAvailable
+    };
 
     public static SeatBooking NewBooking(Seat seat, string userId, DateTimeOffset now) => new()
     {
@@ -37,4 +26,7 @@ public static class BookingRules
         Status = BookingStatus.PendingPayment,
         CreatedAt = now
     };
+
+    public static bool IsUniqueViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 }

@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/DatNguyen2112/booking-ticket/actions/workflows/ci.yml/badge.svg)](https://github.com/DatNguyen2112/booking-ticket/actions/workflows/ci.yml)
 
+🇻🇳 **Tiếng Việt:** [docs/vi/README.md](docs/vi/README.md)
+
 A ticket/event booking API built around one question: **what happens when 500 people try to
 book the same seat at the same moment, and then the payment provider retries its callback 500 times?**
 
@@ -17,7 +19,8 @@ book the same seat at the same moment, and then the payment provider retries its
 | RabbitMQ down when payment succeeds | consumer stuck after restart (found by drill) | payment `200`, email arrives **4–5 s** after the broker is back |
 
 Full write-ups: [step 1 baseline](docs/step1-baseline.md) · [step 2 concurrency](docs/step2-concurrency.md) ·
-[step 3 payments + outbox](docs/step3-payments-outbox.md) · [interview story](docs/interview-story.md)
+[step 3 payments + outbox](docs/step3-payments-outbox.md) · [interview story](docs/interview-story.md) ·
+Vietnamese docs incl. Decorator design: [docs/vi](docs/vi/README.md)
 
 ## Architecture
 
@@ -40,6 +43,18 @@ flowchart LR
     consumer --> pg
     expiry --> pg
 ```
+
+### Decorator pattern
+
+Cross-cutting concerns are decorators around a small core, all behind one interface:
+
+```
+Booking:   Metrics -> Logging -> HoldAware -> { OptimisticBookingService | PessimisticBookingService }
+Payments:  SignatureVerification -> Idempotency -> PaymentCallbackProcessor
+```
+
+Each decorator is unit-tested alone against a fake inner component (`tests/Booking.Api.Tests/Unit`).
+Design notes, in Vietnamese: [docs/vi/decorator-pattern.md](docs/vi/decorator-pattern.md).
 
 ### Booking and payment flow
 
@@ -83,14 +98,14 @@ sequenceDiagram
 | Layer | Guards against | Where |
 |---|---|---|
 | Redis `SET NX EX` hold | 499 losers hitting the database at all | `Infrastructure/SeatHoldStore.cs` |
-| `xmin` row version (optimistic) | lost updates on seats and bookings | `Data/BookingDbContext.cs`, `Features/Booking/SafeBookingEndpoints.cs` |
-| `SELECT ... FOR UPDATE` (pessimistic) | same, by serializing | `Features/Booking/SafeBookingEndpoints.cs` |
+| `xmin` row version (optimistic) | lost updates on seats and bookings | `OptimisticBookingService` |
+| `SELECT ... FOR UPDATE` (pessimistic) | same, by serializing | `PessimisticBookingService` |
 | Unique partial index `ux_bookings_seat_active` | any code path creating a second active booking | migration `Step2_*` |
-| Unique `ux_payments_idempotency_key` + body hash | duplicate or tampered payment retries | `Features/Payments/PaymentCallbackEndpoints.cs` |
+| Unique `ux_payments_idempotency_key` + body hash | duplicate or tampered payment retries | `IdempotencyDecorator` |
 | Unique `ux_payments_booking_succeeded` | paying one booking twice with different keys | migration `Step3_*` |
 | Transactional outbox | "booking confirmed but event lost" | `Messaging/Outbox*.cs` |
 | Inbox table | duplicate email on redelivery | `Messaging/BookingConfirmedEmailConsumer.cs` |
-| HMAC-SHA256 webhook signature | forged payment callbacks | `Features/Payments/PaymentSignature.cs` |
+| HMAC-SHA256 webhook signature | forged payment callbacks | `SignatureVerificationDecorator` |
 
 ## Run it
 
@@ -109,7 +124,7 @@ dotnet run --project src/Booking.Api
 ### Tests and load tests
 
 ```bash
-dotnet test                                   # 12 integration tests, needs Docker (Testcontainers)
+dotnet test                                   # 18 tests (12 integration + 6 unit), needs Docker
 
 ./loadtests/run.sh naive 10                   # 500 concurrent bookings for one seat, 10 runs
 ./loadtests/run.sh optimistic 10              # also: pessimistic | hold
@@ -123,7 +138,7 @@ On Windows without bash, run k6 through Compose:
 ### CI
 
 Every push and PR runs:
-1. `dotnet build -warnaserror` and the 12 Testcontainers integration tests
+1. `dotnet build -warnaserror` and all 18 tests (Testcontainers integration + decorator unit tests)
 2. `docker compose up --build`, then k6 bursts (100 VUs) against optimistic, pessimistic and hold,
    the payment retry storm, and the RabbitMQ outage drill
 
@@ -159,11 +174,14 @@ src/Booking.Api/
   Domain/            entities
   Data/              DbContext, migrations, seed data
   Features/          vertical slices: Events, Holds, Booking, Payments, Admin
+    Booking/Services/    IBookingService, 2 strategies, 3 decorators
+    Payments/Handling/   IPaymentCallbackHandler, processor, 2 decorators
   Infrastructure/    Redis seat-hold store
   Messaging/         outbox, dispatcher, RabbitMQ connection, email consumer
-tests/Booking.Api.Tests/   Testcontainers integration tests
+tests/Booking.Api.Tests/   Testcontainers integration tests + Unit/ decorator tests
 loadtests/                 k6 scripts, run.sh, outage-drill.sh
 docs/                      per-step results and the interview story
+docs/vi/                   Vietnamese docs (README, steps, Decorator design, interview story)
 ```
 
 ## Known limits and next steps
