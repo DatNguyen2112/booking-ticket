@@ -44,6 +44,8 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=booking;Username=booking;Password=booking;Maximum Pool Size=100"
       ConnectionStrings__Redis: "redis:6379,abortConnect=false"
+      RabbitMq__Host: rabbitmq
+      Email__SmtpHost: mailpit
     ports: ["8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }

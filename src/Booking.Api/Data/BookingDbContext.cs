@@ -10,6 +10,8 @@ public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options)
     public DbSet<SeatHold> SeatHolds => Set<SeatHold>();
     public DbSet<SeatBooking> Bookings => Set<SeatBooking>();
     public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -40,6 +42,7 @@ public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options)
         {
             e.ToTable("bookings");
             e.Property(x => x.UserId).HasMaxLength(100);
+            e.Property(x => x.Version).IsRowVersion();
             // Last line of defense: at most one active booking per seat, enforced by
             // the database even if application code gets the concurrency wrong.
             e.HasIndex(x => x.SeatId)
@@ -52,9 +55,34 @@ public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options)
         {
             e.ToTable("payments");
             e.Property(x => x.IdempotencyKey).HasMaxLength(100);
+            e.Property(x => x.RequestHash).HasMaxLength(64);
+            e.Property(x => x.ProviderReference).HasMaxLength(100);
             e.Property(x => x.Amount).HasPrecision(12, 2);
-            e.HasIndex(x => x.IdempotencyKey).IsUnique();
-            e.HasIndex(x => x.BookingId);
+            // The idempotency guarantee lives in the database, not in an if-statement.
+            e.HasIndex(x => x.IdempotencyKey).IsUnique().HasDatabaseName("ux_payments_idempotency_key");
+            // A booking can be paid successfully at most once, even with different keys.
+            e.HasIndex(x => x.BookingId)
+                .IsUnique()
+                .HasFilter($"\"Status\" = {(int)PaymentStatus.Succeeded}")
+                .HasDatabaseName("ux_payments_booking_succeeded");
+        });
+
+        b.Entity<OutboxMessage>(e =>
+        {
+            e.ToTable("outbox_messages");
+            e.Property(x => x.Type).HasMaxLength(200);
+            e.Property(x => x.Payload).HasColumnType("jsonb");
+            e.Property(x => x.LastError).HasMaxLength(2000);
+            e.HasIndex(x => x.OccurredAt)
+                .HasFilter("\"ProcessedAt\" IS NULL")
+                .HasDatabaseName("ix_outbox_unprocessed");
+        });
+
+        b.Entity<ProcessedMessage>(e =>
+        {
+            e.ToTable("processed_messages");
+            e.HasKey(x => new { x.MessageId, x.Consumer });
+            e.Property(x => x.Consumer).HasMaxLength(100);
         });
     }
 }

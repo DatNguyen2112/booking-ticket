@@ -12,12 +12,14 @@ Redis, RabbitMQ (MassTransit), Mailpit, k6, Docker Compose.
 |---|---|---|
 | 1 | Skeleton + deliberately racy booking endpoint + k6 baseline | ✅ done, [results](docs/step1-baseline.md) |
 | 2 | Redis seat holds (10 min TTL), optimistic `xmin` vs pessimistic `FOR UPDATE`, measured | ✅ done, [results](docs/step2-concurrency.md) |
-| 3 | Idempotent payment callback (`Idempotency-Key`) + outbox so confirmation emails are never lost | ⏳ next |
-| 4 | Write-up, architecture diagram, CI | ⏳ |
+| 3 | Idempotent payment callback (`Idempotency-Key`) + outbox so confirmation emails are never lost | ✅ done, [results](docs/step3-payments-outbox.md) |
+| 4 | Write-up, architecture diagram, CI | ⏳ next |
 
 **Before:** 10 of 13 runs double-booked one seat, with up to 221 bookings for a single seat.
 **After:** optimistic, pessimistic and Redis-hold approaches each pass 10 of 10 runs with zero double
 bookings and zero errors. Optimistic p95 is 126 ms vs 462 ms for pessimistic, and a Redis hold answers in 34 ms.
+**Payments:** 500 identical callbacks at once give 1 payment and 1 email (10 of 10 runs). With RabbitMQ stopped,
+the payment still succeeds and the email arrives about 5 s after the broker comes back.
 
 ## Run it
 
@@ -27,6 +29,10 @@ curl localhost:8080/api/v1/events/11111111-1111-1111-1111-111111111111/seats
 
 # Load test: 500 concurrent requests for seat A1, repeated 10 times
 ./loadtests/run.sh naive 10          # or: optimistic | pessimistic | hold
+
+# Payment retry storm (500 identical callbacks) and broker outage drill
+docker run --rm --network host -v $PWD/loadtests:/scripts grafana/k6 run /scripts/callback-storm.js
+./loadtests/outage-drill.sh
 
 # Integration tests (needs Docker for Testcontainers)
 dotnet test
@@ -56,9 +62,15 @@ dotnet run --project src/Booking.Api     # uses appsettings.json -> localhost:54
 | POST | `/api/v1/optimistic/seats/{seatId}/book` | `xmin` row version, conflict returns 409 |
 | POST | `/api/v1/pessimistic/seats/{seatId}/book` | `SELECT ... FOR UPDATE` |
 | POST | `/api/v1/naive/seats/{seatId}/book` | **racy on purpose** (kept for comparison) |
+| POST | `/api/v1/payments/callback` | provider webhook: `Idempotency-Key` + `X-Signature` (HMAC-SHA256) headers |
 | POST | `/api/v1/admin/reset` | test support, Development only |
 | GET | `/api/v1/admin/stats` | counts double-booked seats, Development only |
 | POST | `/api/v1/admin/expire-holds` | runs the hold expiry sweep now, Development only |
+| POST | `/api/v1/admin/sign-callback` | signs a callback body for curl/Swagger demos, Development only |
+
+Bookings start as `PendingPayment`; the payment callback confirms them (and emails via the outbox)
+or cancels them and frees the seat. The webhook secret for Development is in
+`appsettings.Development.json`. Set `Payments__WebhookSecret` everywhere else.
 
 The seed data creates one event (`11111111-1111-1111-1111-111111111111`) with 200 seats
 (rows A to J, 20 seats each). Seat ids are deterministic: A1 is `00000000-0000-0000-0001-000000000001`.
