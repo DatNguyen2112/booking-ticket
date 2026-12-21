@@ -33,8 +33,8 @@ public static class BookingRules
         Id = Guid.CreateVersion7(),
         SeatId = seat.Id,
         UserId = userId,
-        // Payment comes in step 3; until then a booking is confirmed straight away.
-        Status = BookingStatus.Confirmed,
+        // The seat is taken now; the booking is confirmed by the payment callback.
+        Status = BookingStatus.PendingPayment,
         CreatedAt = now
     };
 }

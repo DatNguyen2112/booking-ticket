@@ -1,6 +1,9 @@
 using Booking.Api.Data;
 using Booking.Api.Domain;
 using Booking.Api.Features.Holds;
+using Booking.Api.Features.Payments;
+using Booking.Api.Messaging;
+using Microsoft.Extensions.Options;
 using Booking.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,6 +19,8 @@ public static class AdminEndpoints
         g.MapPost("/reset", async (BookingDbContext db, SeatHoldStore holds, CancellationToken ct) =>
         {
             await holds.FlushAllHoldsAsync();
+            await db.OutboxMessages.ExecuteDeleteAsync(ct);
+            await db.ProcessedMessages.ExecuteDeleteAsync(ct);
             await db.Payments.ExecuteDeleteAsync(ct);
             await db.Bookings.ExecuteDeleteAsync(ct);
             await db.SeatHolds.ExecuteDeleteAsync(ct);
@@ -37,10 +42,23 @@ public static class AdminEndpoints
             return Results.Ok(new
             {
                 totalBookings,
+                confirmedBookings = await db.Bookings.CountAsync(b => b.Status == BookingStatus.Confirmed, ct),
+                payments = await db.Payments.CountAsync(ct),
+                outboxPending = await db.OutboxMessages.CountAsync(m => m.ProcessedAt == null, ct),
+                outboxPublished = await db.OutboxMessages.CountAsync(m => m.ProcessedAt != null, ct),
+                emailsSent = await db.ProcessedMessages.CountAsync(ct),
                 doubleBookedSeats = perSeat.Count,
                 extraBookings = perSeat.Sum(x => x.Count - 1),
                 worstSeat = perSeat.OrderByDescending(x => x.Count).FirstOrDefault()
             });
+        });
+
+        // Signs a callback body the way the payment provider would, for Swagger/curl demos.
+        g.MapPost("/sign-callback", async (HttpRequest http, IOptions<PaymentOptions> opt) =>
+        {
+            using var ms = new MemoryStream();
+            await http.Body.CopyToAsync(ms);
+            return Results.Ok(new { signature = PaymentSignature.Compute(opt.Value.WebhookSecret, ms.ToArray()) });
         });
 
         g.MapPost("/expire-holds", async (HoldExpiryService svc, CancellationToken ct) =>

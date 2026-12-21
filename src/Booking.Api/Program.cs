@@ -3,7 +3,9 @@ using Booking.Api.Features.Admin;
 using Booking.Api.Features.Booking;
 using Booking.Api.Features.Events;
 using Booking.Api.Features.Holds;
+using Booking.Api.Features.Payments;
 using Booking.Api.Infrastructure;
+using Booking.Api.Messaging;
 using StackExchange.Redis;
 using Microsoft.EntityFrameworkCore;
 
@@ -21,6 +23,19 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
 builder.Services.AddSingleton<SeatHoldStore>();
 builder.Services.AddSingleton<HoldExpiryService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HoldExpiryService>());
+
+builder.Services.AddOptions<PaymentOptions>()
+    .Bind(builder.Configuration.GetSection(PaymentOptions.Section))
+    .Validate(o => o.WebhookSecret.Length >= 16, "Payments:WebhookSecret must be at least 16 characters")
+    .ValidateOnStart();
+builder.Services.Configure<RabbitMqOptions>(builder.Configuration.GetSection(RabbitMqOptions.Section));
+builder.Services.Configure<OutboxOptions>(builder.Configuration.GetSection(OutboxOptions.Section));
+builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection(EmailOptions.Section));
+builder.Services.AddSingleton<RabbitMqConnection>();
+builder.Services.AddSingleton<OutboxDispatcher>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<OutboxDispatcher>());
+builder.Services.AddSingleton<BookingConfirmedEmailConsumer>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<BookingConfirmedEmailConsumer>());
 
 var app = builder.Build();
 
@@ -41,6 +56,7 @@ app.MapEvents();
 app.MapNaiveBooking();
 app.MapSafeBooking();
 app.MapHolds();
+app.MapPaymentCallbacks();
 if (app.Configuration.GetValue<bool>("Admin:Enabled"))
     app.MapAdmin();
 

@@ -55,6 +55,9 @@ public sealed class SeatBooking
     public required string UserId { get; set; }
     public BookingStatus Status { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+
+    // xmin row version: two callbacks settling the same booking can't both win.
+    public uint Version { get; set; }
 }
 
 public enum PaymentStatus
@@ -69,7 +72,33 @@ public sealed class Payment
     public Guid Id { get; set; }
     public Guid BookingId { get; set; }
     public required string IdempotencyKey { get; set; }
+
+    // SHA-256 of the callback body. A replay with the same key must carry the same body.
+    public required string RequestHash { get; set; }
+    public string? ProviderReference { get; set; }
     public decimal Amount { get; set; }
     public PaymentStatus Status { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+// Transactional outbox: written in the same transaction as the business change,
+// published to RabbitMQ afterwards by OutboxDispatcher.
+public sealed class OutboxMessage
+{
+    public Guid Id { get; set; }
+    public required string Type { get; set; }
+    public required string Payload { get; set; }
+    public DateTimeOffset OccurredAt { get; set; }
+    public DateTimeOffset? ProcessedAt { get; set; }
+    public int Attempts { get; set; }
+    public string? LastError { get; set; }
+}
+
+// Inbox for consumers: one row per handled message id, so a redelivered message
+// (RabbitMQ is at-least-once) is acknowledged without sending the email again.
+public sealed class ProcessedMessage
+{
+    public Guid MessageId { get; set; }
+    public required string Consumer { get; set; }
+    public DateTimeOffset ProcessedAt { get; set; }
 }
