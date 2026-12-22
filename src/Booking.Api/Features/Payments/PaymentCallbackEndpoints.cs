@@ -1,5 +1,6 @@
 using Booking.Api.Domain;
 using Booking.Api.Features.Payments.Handling;
+using Swashbuckle.AspNetCore.Annotations;
 
 namespace Booking.Api.Features.Payments;
 
@@ -15,7 +16,7 @@ public static class PaymentCallbackEndpoints
     {
         app.MapPost("/api/v1/payments/callback", HandleAsync)
             .WithTags("Payments")
-            .WithSummary("Payment provider webhook (signed, idempotent)")
+            .WithMetadata(new SwaggerOperationAttribute("Payment provider webhook (signed, idempotent)"))
             .Accepts<PaymentCallback>("application/json");
         return app;
     }

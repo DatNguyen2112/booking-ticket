@@ -1,10 +1,13 @@
 using Booking.Api.Domain;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Booking.Api.Data;
 
-public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options) : DbContext(options)
+public sealed class BookingDbContext : DbContext
 {
+    public BookingDbContext(DbContextOptions<BookingDbContext> options) : base(options) { }
+
     public DbSet<Event> Events => Set<Event>();
     public DbSet<Seat> Seats => Set<Seat>();
     public DbSet<SeatHold> SeatHolds => Set<SeatHold>();
@@ -27,7 +30,7 @@ public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options)
             e.Property(x => x.Row).HasMaxLength(5);
             e.Property(x => x.Price).HasPrecision(12, 2);
             e.HasIndex(x => new { x.EventId, x.Row, x.Number }).IsUnique();
-            e.Property(x => x.Version).IsRowVersion();
+            MapToXmin(e.Property(x => x.Version));
         });
 
         b.Entity<SeatHold>(e =>
@@ -42,7 +45,7 @@ public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options)
         {
             e.ToTable("bookings");
             e.Property(x => x.UserId).HasMaxLength(100);
-            e.Property(x => x.Version).IsRowVersion();
+            MapToXmin(e.Property(x => x.Version));
             // Last line of defense: at most one active booking per seat, enforced by
             // the database even if application code gets the concurrency wrong.
             e.HasIndex(x => x.SeatId)
@@ -85,4 +88,12 @@ public sealed class BookingDbContext(DbContextOptions<BookingDbContext> options)
             e.Property(x => x.Consumer).HasMaxLength(100);
         });
     }
+
+    // Npgsql 7+ does this for IsRowVersion() on a uint. On EF Core 6 the mapping to
+    // PostgreSQL's xmin system column has to be spelled out.
+    private static void MapToXmin(PropertyBuilder<uint> version) =>
+        version.HasColumnName("xmin")
+            .HasColumnType("xid")
+            .ValueGeneratedOnAddOrUpdate()
+            .IsConcurrencyToken();
 }

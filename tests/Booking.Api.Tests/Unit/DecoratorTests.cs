@@ -15,21 +15,32 @@ public sealed class DecoratorTests
 {
     private static readonly Guid Seat = Guid.NewGuid();
 
-    private sealed class FakeHolds(string? owner) : ISeatHoldStore
+    private sealed class FakeHolds : ISeatHoldStore
     {
-        public List<(Guid, string)> Released { get; } = [];
-        public Task<string?> GetOwnerAsync(Guid seatId) => Task.FromResult(owner);
+        private readonly string? _owner;
+        public FakeHolds(string? owner) => _owner = owner;
+        public List<(Guid, string)> Released { get; } = new();
+        public Task<string?> GetOwnerAsync(Guid seatId) => Task.FromResult(_owner);
         public Task<bool> ReleaseAsync(Guid seatId, string userId) { Released.Add((seatId, userId)); return Task.FromResult(true); }
     }
 
-    private sealed class RecordingBooking(BookingOutcome result, List<string>? calls = null, string name = "core") : IBookingService
+    private sealed class RecordingBooking : IBookingService
     {
+        private readonly BookingOutcome _result;
+        private readonly List<string>? _calls;
+
+        public RecordingBooking(BookingOutcome result, List<string>? calls = null)
+        {
+            _result = result;
+            _calls = calls;
+        }
+
         public BookSeatCommand? Received { get; private set; }
         public Task<BookingOutcome> BookAsync(BookSeatCommand cmd, CancellationToken ct)
         {
-            calls?.Add(name);
+            _calls?.Add("core");
             Received = cmd;
-            return Task.FromResult(result);
+            return Task.FromResult(_result);
         }
     }
 
@@ -58,7 +69,7 @@ public sealed class DecoratorTests
 
         Assert.Equal(BookingOutcomeKind.Booked, outcome.Kind);
         Assert.True(inner.Received!.HoldVerified);
-        Assert.Equal([(Seat, "alice")], holds.Released);
+        Assert.Equal(new[] { (Seat, "alice") }, holds.Released);
     }
 
     [Fact]
@@ -83,7 +94,7 @@ public sealed class DecoratorTests
         var outcome = await stack.BookAsync(new BookSeatCommand(Seat, "alice"), default);
 
         Assert.Same(BookingOutcome.SeatNotAvailable, outcome);
-        Assert.Equal(["core"], calls);
+        Assert.Equal(new[] { "core" }, calls);
     }
 
     private sealed class RecordingPayments : IPaymentCallbackHandler
@@ -102,7 +113,7 @@ public sealed class DecoratorTests
     public async Task Signature_decorator_only_calls_inner_for_a_valid_signature(bool valid)
     {
         const string secret = "unit-test-secret-1234";
-        var body = Encoding.UTF8.GetBytes("""{"bookingId":"00000000-0000-0000-0000-000000000001"}""");
+        var body = Encoding.UTF8.GetBytes(@"{""bookingId"":""00000000-0000-0000-0000-000000000001""}");
         var sig = valid ? PaymentSignature.Compute(secret, body) : PaymentSignature.Compute("another-secret-12345", body);
         var inner = new RecordingPayments();
         var sut = new SignatureVerificationDecorator(inner, Options.Create(new PaymentOptions { WebhookSecret = secret }));

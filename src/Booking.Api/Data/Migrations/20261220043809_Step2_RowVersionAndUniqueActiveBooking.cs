@@ -25,15 +25,14 @@ namespace Booking.Api.Data.Migrations
             // Databases that ran the step 1 baseline contain real double bookings.
             // Keep the earliest active booking per seat and cancel the rest, or the
             // unique index below cannot be created.
-            migrationBuilder.Sql("""
-                UPDATE bookings b SET "Status" = 2
-                WHERE b."Status" <> 2
+            migrationBuilder.Sql(@"
+                UPDATE bookings b SET ""Status"" = 2
+                WHERE b.""Status"" <> 2
                   AND EXISTS (
                     SELECT 1 FROM bookings older
-                    WHERE older."SeatId" = b."SeatId"
-                      AND older."Status" <> 2
-                      AND (older."CreatedAt", older."Id") < (b."CreatedAt", b."Id"));
-                """);
+                    WHERE older.""SeatId"" = b.""SeatId""
+                      AND older.""Status"" <> 2
+                      AND (older.""CreatedAt"", older.""Id"") < (b.""CreatedAt"", b.""Id""));");
 
             migrationBuilder.CreateIndex(
                 name: "ux_bookings_seat_active",

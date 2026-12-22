@@ -1,5 +1,6 @@
 using Booking.Api.Domain;
 using Booking.Api.Features.Booking.Services;
+using Booking.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -19,7 +20,7 @@ public static class BookingRules
 
     public static SeatBooking NewBooking(Seat seat, string userId, DateTimeOffset now) => new()
     {
-        Id = Guid.CreateVersion7(),
+        Id = UuidV7.NewGuid(),
         SeatId = seat.Id,
         UserId = userId,
         // The seat is taken now; the booking is confirmed by the payment callback.

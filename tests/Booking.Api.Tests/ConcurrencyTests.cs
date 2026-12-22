@@ -7,10 +7,17 @@ using Microsoft.EntityFrameworkCore;
 namespace Booking.Api.Tests;
 
 [Collection(ApiCollection.Name)]
-public sealed class ConcurrencyTests(ApiFixture api) : IAsyncLifetime
+public sealed class ConcurrencyTests : IAsyncLifetime
 {
     private const int Concurrency = 100;
-    private readonly HttpClient _http = api.CreateClient();
+    private readonly ApiFixture _api;
+    private readonly HttpClient _http;
+
+    public ConcurrencyTests(ApiFixture api)
+    {
+        _api = api;
+        _http = _api.CreateClient();
+    }
 
     public async Task InitializeAsync() =>
         (await _http.PostAsync("/api/v1/admin/reset", null)).EnsureSuccessStatusCode();
@@ -30,7 +37,7 @@ public sealed class ConcurrencyTests(ApiFixture api) : IAsyncLifetime
         Assert.Equal(1, statuses.Count(s => s == HttpStatusCode.Created));
         Assert.Equal(Concurrency - 1, statuses.Count(s => s == HttpStatusCode.Conflict));
 
-        await using var db = api.NewDb();
+        await using var db = _api.NewDb();
         Assert.Equal(1, await db.Bookings.CountAsync(b => b.SeatId == seatId));
         Assert.Equal(SeatStatus.Booked, (await db.Seats.SingleAsync(s => s.Id == seatId)).Status);
     }
@@ -45,7 +52,7 @@ public sealed class ConcurrencyTests(ApiFixture api) : IAsyncLifetime
 
         // The race may or may not hit on a given run; the database guarantees the outcome either way.
         Assert.Equal(1, statuses.Count(s => s == HttpStatusCode.Created));
-        await using var db = api.NewDb();
+        await using var db = _api.NewDb();
         Assert.Equal(1, await db.Bookings.CountAsync(b => b.SeatId == seatId && b.Status != BookingStatus.Cancelled));
     }
 
@@ -83,7 +90,7 @@ public sealed class ConcurrencyTests(ApiFixture api) : IAsyncLifetime
         await Task.Delay(TimeSpan.FromSeconds(2.5)); // TTL is 2s in tests
         (await _http.PostAsync("/api/v1/admin/expire-holds", null)).EnsureSuccessStatusCode();
 
-        await using var db = api.NewDb();
+        await using var db = _api.NewDb();
         Assert.Equal(SeatStatus.Available, (await db.Seats.SingleAsync(s => s.Id == seatId)).Status);
 
         var bob = await _http.PostAsJsonAsync($"/api/v1/seats/{seatId}/hold", new { userId = "bob" });

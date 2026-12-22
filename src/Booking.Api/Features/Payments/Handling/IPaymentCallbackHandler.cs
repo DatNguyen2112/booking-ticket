@@ -2,13 +2,20 @@ using Booking.Api.Domain;
 
 namespace Booking.Api.Features.Payments.Handling;
 
-public sealed class PaymentCallbackRequest(string idempotencyKey, byte[] body, string? signature)
+public sealed class PaymentCallbackRequest
 {
     private string? _bodyHash;
 
-    public string IdempotencyKey { get; } = idempotencyKey;
-    public byte[] Body { get; } = body;
-    public string? Signature { get; } = signature;
+    public PaymentCallbackRequest(string idempotencyKey, byte[] body, string? signature)
+    {
+        IdempotencyKey = idempotencyKey;
+        Body = body;
+        Signature = signature;
+    }
+
+    public string IdempotencyKey { get; }
+    public byte[] Body { get; }
+    public string? Signature { get; }
     public string BodyHash => _bodyHash ??= PaymentSignature.BodyHash(Body);
 }
 

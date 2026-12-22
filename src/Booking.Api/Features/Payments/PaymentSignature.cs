@@ -13,7 +13,7 @@ public sealed class PaymentOptions
 public static class PaymentSignature
 {
     public static string Compute(string secret, ReadOnlySpan<byte> body) =>
-        Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body));
+        ToHexLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body));
 
     public static bool IsValid(string secret, ReadOnlySpan<byte> body, string? signature)
     {
@@ -23,5 +23,7 @@ public static class PaymentSignature
         return CryptographicOperations.FixedTimeEquals(expected, actual);
     }
 
-    public static string BodyHash(ReadOnlySpan<byte> body) => Convert.ToHexStringLower(SHA256.HashData(body));
+    public static string BodyHash(ReadOnlySpan<byte> body) => ToHexLower(SHA256.HashData(body));
+
+    private static string ToHexLower(byte[] hash) => Convert.ToHexString(hash).ToLowerInvariant();
 }

@@ -15,16 +15,36 @@ namespace Booking.Api.Messaging;
 
 // Consumes BookingConfirmed and sends the confirmation email.
 // Runs in the API process to keep the demo small; in production it would be its own worker.
-public sealed class BookingConfirmedEmailConsumer(
-    IServiceScopeFactory scopes, RabbitMqConnection rabbit,
-    IOptions<RabbitMqOptions> rabbitOptions, IOptions<EmailOptions> emailOptions,
-    TimeProvider clock, ILogger<BookingConfirmedEmailConsumer> log) : BackgroundService
+public sealed class BookingConfirmedEmailConsumer : BackgroundService
 {
+    private readonly IServiceScopeFactory _scopes;
+    private readonly RabbitMqConnection _rabbit;
+    private readonly IOptions<RabbitMqOptions> _rabbitOptions;
+    private readonly IOptions<EmailOptions> _emailOptions;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<BookingConfirmedEmailConsumer> _log;
+
+    public BookingConfirmedEmailConsumer(
+        IServiceScopeFactory scopes,
+        RabbitMqConnection rabbit,
+        IOptions<RabbitMqOptions> rabbitOptions,
+        IOptions<EmailOptions> emailOptions,
+        TimeProvider clock,
+        ILogger<BookingConfirmedEmailConsumer> log)
+    {
+        _scopes = scopes;
+        _rabbit = rabbit;
+        _rabbitOptions = rabbitOptions;
+        _emailOptions = emailOptions;
+        _clock = clock;
+        _log = log;
+    }
+
     private const string ConsumerName = "email.booking-confirmed";
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!emailOptions.Value.ConsumerEnabled) return;
+        if (!_emailOptions.Value.ConsumerEnabled) return;
 
         // Attach, wait until the channel shuts down (broker restart, network blip), then
         // attach again. Messages stay in the durable queue while we are away.
@@ -32,7 +52,7 @@ public sealed class BookingConfirmedEmailConsumer(
         {
             try
             {
-                var connection = await rabbit.GetAsync(stoppingToken);
+                var connection = await _rabbit.GetAsync(stoppingToken);
                 await using var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
                 await channel.BasicQosAsync(0, prefetchCount: 10, global: false, stoppingToken);
 
@@ -41,11 +61,11 @@ public sealed class BookingConfirmedEmailConsumer(
 
                 var consumer = new AsyncEventingBasicConsumer(channel);
                 consumer.ReceivedAsync += (_, ea) => HandleAsync(channel, ea, stoppingToken);
-                await channel.BasicConsumeAsync(rabbitOptions.Value.EmailQueue, autoAck: false, consumer, stoppingToken);
-                log.LogInformation("Email consumer attached to {Queue}", rabbitOptions.Value.EmailQueue);
+                await channel.BasicConsumeAsync(_rabbitOptions.Value.EmailQueue, autoAck: false, consumer, stoppingToken);
+                _log.LogInformation("Email consumer attached to {Queue}", _rabbitOptions.Value.EmailQueue);
 
                 await closed.Task.WaitAsync(stoppingToken);
-                log.LogWarning("Email consumer channel closed, re-attaching");
+                _log.LogWarning("Email consumer channel closed, re-attaching");
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -53,11 +73,11 @@ public sealed class BookingConfirmedEmailConsumer(
             }
             catch (Exception ex)
             {
-                log.LogWarning("Email consumer could not attach, retrying: {Error}", ex.Message);
+                _log.LogWarning("Email consumer could not attach, retrying: {Error}", ex.Message);
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(2), clock, stoppingToken)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            // WhenAny completes without throwing when the delay is cancelled at shutdown.
+            await Task.WhenAny(_clock.Delay(TimeSpan.FromSeconds(2), stoppingToken));
         }
     }
 
@@ -67,7 +87,7 @@ public sealed class BookingConfirmedEmailConsumer(
         {
             if (!Guid.TryParse(ea.BasicProperties.MessageId, out var messageId))
             {
-                log.LogError("Message without a valid MessageId, dropping");
+                _log.LogError("Message without a valid MessageId, dropping");
                 await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false, ct);
                 return;
             }
@@ -75,11 +95,11 @@ public sealed class BookingConfirmedEmailConsumer(
             var msg = JsonSerializer.Deserialize<BookingConfirmed>(Encoding.UTF8.GetString(ea.Body.Span), Outbox.Json)!;
             var sent = await HandleOnceAsync(messageId, msg, ct);
             await channel.BasicAckAsync(ea.DeliveryTag, multiple: false, ct);
-            if (!sent) log.LogInformation("Duplicate message {Id} skipped", messageId);
+            if (!sent) _log.LogInformation("Duplicate message {Id} skipped", messageId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            log.LogError(ex, "Handling message failed, requeueing");
+            _log.LogError(ex, "Handling message failed, requeueing");
             await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true, ct);
         }
     }
@@ -87,7 +107,7 @@ public sealed class BookingConfirmedEmailConsumer(
     // Returns false when this message id was already handled.
     public async Task<bool> HandleOnceAsync(Guid messageId, BookingConfirmed msg, CancellationToken ct)
     {
-        await using var scope = scopes.CreateAsyncScope();
+        await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BookingDbContext>();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
@@ -95,7 +115,7 @@ public sealed class BookingConfirmedEmailConsumer(
         {
             MessageId = messageId,
             Consumer = ConsumerName,
-            ProcessedAt = clock.GetUtcNow()
+            ProcessedAt = _clock.GetUtcNow()
         });
         try
         {
@@ -118,7 +138,7 @@ public sealed class BookingConfirmedEmailConsumer(
 
     private async Task SendEmailAsync(BookingConfirmed m, CancellationToken ct)
     {
-        var o = emailOptions.Value;
+        var o = _emailOptions.Value;
         var email = new MimeMessage();
         email.From.Add(MailboxAddress.Parse(o.From));
         email.To.Add(new MailboxAddress(m.UserId, $"{m.UserId}@example.test"));
@@ -126,19 +146,18 @@ public sealed class BookingConfirmedEmailConsumer(
         email.Headers.Add("X-Booking-Id", m.BookingId.ToString());
         email.Body = new TextPart("plain")
         {
-            Text = $"""
-                Your booking is confirmed.
-
-                Event:   {m.EventName}
-                Seat:    {m.Seat}
-                Amount:  {m.Amount:0.00}
-                Booking: {m.BookingId}
-                """
+            Text = string.Join('\n',
+                "Your booking is confirmed.",
+                "",
+                $"Event:   {m.EventName}",
+                $"Seat:    {m.Seat}",
+                $"Amount:  {m.Amount:0.00}",
+                $"Booking: {m.BookingId}")
         };
 
         using var smtp = new SmtpClient();
         await smtp.ConnectAsync(o.SmtpHost, o.SmtpPort, SecureSocketOptions.None, ct);
-        await smtp.SendAsync(new SmtpSendRequest(email), ct);
+        await smtp.SendAsync(email, ct);
         await smtp.DisconnectAsync(true, ct);
     }
 }

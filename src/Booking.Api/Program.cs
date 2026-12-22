@@ -13,8 +13,8 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddOpenApi();
-builder.Services.AddProblemDetails();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(o => o.EnableAnnotations());
 builder.Services.AddDbContext<BookingDbContext>(o =>
     o.UseNpgsql(builder.Configuration.GetConnectionString("Postgres")));
 
@@ -23,6 +23,7 @@ builder.Services.Configure<HoldOptions>(builder.Configuration.GetSection(HoldOpt
 builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
     ConnectionMultiplexer.Connect(builder.Configuration.GetConnectionString("Redis")!));
 builder.Services.AddSingleton<SeatHoldStore>();
+builder.Services.AddSingleton<ISeatHoldStore>(sp => sp.GetRequiredService<SeatHoldStore>());
 builder.Services.AddBookingServices();
 builder.Services.AddSingleton<HoldExpiryService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HoldExpiryService>());
@@ -43,10 +44,15 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<BookingConfirmedEm
 
 var app = builder.Build();
 
-app.UseExceptionHandler();
+// .NET 7+ does this with AddProblemDetails().
+app.UseExceptionHandler(error => error.Run(http =>
+    Results.Problem(statusCode: StatusCodes.Status500InternalServerError).ExecuteAsync(http)));
 
 if (app.Environment.IsDevelopment())
-    app.MapOpenApi();
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 
 using (var scope = app.Services.CreateScope())
 {
@@ -66,4 +72,4 @@ if (app.Configuration.GetValue<bool>("Admin:Enabled"))
 
 app.Run();
 
-public partial class Program;
+public partial class Program { }

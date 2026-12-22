@@ -11,16 +11,22 @@ public interface ISeatHoldStore
     Task<bool> ReleaseAsync(Guid seatId, string userId);
 }
 
-public sealed class SeatHoldStore(IConnectionMultiplexer redis) : ISeatHoldStore
+public sealed class SeatHoldStore : ISeatHoldStore
 {
-    private const string ReleaseIfOwnerScript = """
-        if redis.call('GET', KEYS[1]) == ARGV[1] then
-          return redis.call('DEL', KEYS[1])
-        end
-        return 0
-        """;
+    private readonly IConnectionMultiplexer _redis;
 
-    private IDatabase Db => redis.GetDatabase();
+    public SeatHoldStore(IConnectionMultiplexer redis)
+    {
+        _redis = redis;
+    }
+
+    private const string ReleaseIfOwnerScript = @"
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0";
+
+    private IDatabase Db => _redis.GetDatabase();
 
     private static RedisKey Key(Guid seatId) => $"hold:seat:{seatId}";
 
@@ -35,12 +41,12 @@ public sealed class SeatHoldStore(IConnectionMultiplexer redis) : ISeatHoldStore
 
     // Only the owner can release, so a slow request can't delete someone else's newer hold.
     public async Task<bool> ReleaseAsync(Guid seatId, string userId) =>
-        (long)await Db.ScriptEvaluateAsync(ReleaseIfOwnerScript, [Key(seatId)], [userId]) == 1;
+        (long)await Db.ScriptEvaluateAsync(ReleaseIfOwnerScript, new[] { Key(seatId) }, new RedisValue[] { userId }) == 1;
 
     public Task FlushAllHoldsAsync()
     {
         // Test support only. Uses SCAN, never KEYS.
-        var server = redis.GetServers().First();
+        var server = _redis.GetServers().First();
         var keys = server.Keys(pattern: "hold:seat:*").ToArray();
         return keys.Length == 0 ? Task.CompletedTask : Db.KeyDeleteAsync(keys);
     }

@@ -9,14 +9,23 @@ namespace Booking.Api.Features.Payments.Handling;
 //  after:  inner lost a race / saw the booking already settled -> look again; if an
 //          identical retry committed meanwhile, replay it instead of answering 409.
 // The "after" check is the fix for the race the k6 retry storm found.
-public sealed class IdempotencyDecorator(IPaymentCallbackHandler inner, BookingDbContext db) : IPaymentCallbackHandler
+public sealed class IdempotencyDecorator : IPaymentCallbackHandler
 {
+    private readonly IPaymentCallbackHandler _inner;
+    private readonly BookingDbContext _db;
+
+    public IdempotencyDecorator(IPaymentCallbackHandler inner, BookingDbContext db)
+    {
+        _inner = inner;
+        _db = db;
+    }
+
     public async Task<PaymentCallbackOutcome> HandleAsync(PaymentCallbackRequest req, CancellationToken ct)
     {
         var replay = await TryReplayAsync(req, ct);
         if (replay is not null) return replay;
 
-        var outcome = await inner.HandleAsync(req, ct);
+        var outcome = await _inner.HandleAsync(req, ct);
 
         if (outcome.Kind == PaymentOutcomeKind.BookingNotPending)
             return await TryReplayAsync(req, ct) ?? outcome;
@@ -25,7 +34,7 @@ public sealed class IdempotencyDecorator(IPaymentCallbackHandler inner, BookingD
 
     private async Task<PaymentCallbackOutcome?> TryReplayAsync(PaymentCallbackRequest req, CancellationToken ct)
     {
-        var existing = await db.Payments.AsNoTracking()
+        var existing = await _db.Payments.AsNoTracking()
             .FirstOrDefaultAsync(p => p.IdempotencyKey == req.IdempotencyKey, ct);
         if (existing is null) return null;
 

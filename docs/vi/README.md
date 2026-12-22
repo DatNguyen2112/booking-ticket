@@ -5,9 +5,14 @@
 Một API đặt vé sự kiện được xây dựng quanh một câu hỏi: **chuyện gì xảy ra khi 500 người cùng đặt
 một ghế vào cùng một thời điểm, rồi cổng thanh toán gửi lại callback 500 lần?**
 
-.NET 10 · ASP.NET Core Minimal API · EF Core 10 + Npgsql · PostgreSQL 17 · Redis · RabbitMQ · Mailpit · k6 · Testcontainers · Docker Compose · GitHub Actions
+.NET 6 · ASP.NET Core Minimal API · EF Core 6 + Npgsql · PostgreSQL 17 · Redis · RabbitMQ · Mailpit · k6 · Testcontainers · Docker Compose · GitHub Actions
+
+> **Đây là nhánh .NET 6 / C# 10.** Thiết kế Decorator và hành vi giống bản .NET 10.
+> Những chỗ phải đổi nằm ở [dotnet6.md](dotnet6.md). .NET 6 đã hết hỗ trợ từ 12/11/2024, nên dự án mới hãy dùng bản .NET 10.
 
 ## Kết quả tóm tắt
+
+Các số đo dưới đây lấy trên bản .NET 10.
 
 | Vấn đề | Trước | Sau |
 |---|---|---|
@@ -21,6 +26,7 @@ Tài liệu chi tiết:
 [Bước 2: xử lý đồng thời](step2-concurrency.md) ·
 [Bước 3: thanh toán + outbox](step3-payments-outbox.md) ·
 [Decorator Pattern](decorator-pattern.md) ·
+[Khác biệt trên .NET 6](dotnet6.md) ·
 [Câu chuyện phỏng vấn](interview-story.md)
 
 ## Kiến trúc
@@ -78,13 +84,13 @@ Hoặc chạy API từ Rider / Visual Studio, còn hạ tầng chạy trong Dock
 
 ```bash
 docker compose up -d postgres redis rabbitmq mailpit
-dotnet run --project src/Booking.Api
+dotnet run --project src/Booking.Api      # cần .NET 6 SDK; Swagger UI ở http://localhost:5232/swagger
 ```
 
 ### Test và load test
 
 ```bash
-dotnet test                                   # 18 test (12 integration + 6 unit), cần Docker
+dotnet test                                   # 19 test (12 integration + 7 unit), cần Docker
 
 ./loadtests/run.sh naive 10                   # 500 request đặt 1 ghế, chạy 10 lần
 ./loadtests/run.sh optimistic 10              # hoặc: pessimistic | hold

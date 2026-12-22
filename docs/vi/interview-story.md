@@ -34,7 +34,7 @@ xác nhận không bao giờ mất. Chứng minh cả ba dưới tải thật, k
 5. Refactor bằng **Decorator Pattern**: hai chiến lược đặt chỗ dùng chung chồng
    `Metrics → Logging → HoldAware`, còn thanh toán là `Signature → Idempotency → Processor`. Mỗi
    decorator unit test được một mình, không cần container.
-6. Đưa vào CI: 18 test, rồi Docker Compose + k6 + drill tắt broker, đỏ build nếu có đặt trùng, thanh
+6. Đưa vào CI: 19 test, rồi Docker Compose + k6 + drill tắt broker, đỏ build nếu có đặt trùng, thanh
    toán thừa hoặc thiếu email.
 
 **Result (Kết quả).**

@@ -12,24 +12,25 @@ namespace Booking.Api.Features.Admin;
 // Test-support endpoints for load tests. Only mapped when Admin:Enabled is true.
 public static class AdminEndpoints
 {
+    private const string Tag = "Admin (test support)";
+
     public static IEndpointRouteBuilder MapAdmin(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/v1/admin").WithTags("Admin (test support)");
-
-        g.MapPost("/reset", async (BookingDbContext db, SeatHoldStore holds, CancellationToken ct) =>
+        app.MapPost("/api/v1/admin/reset", async (BookingDbContext db, SeatHoldStore holds, CancellationToken ct) =>
         {
             await holds.FlushAllHoldsAsync();
-            await db.OutboxMessages.ExecuteDeleteAsync(ct);
-            await db.ProcessedMessages.ExecuteDeleteAsync(ct);
-            await db.Payments.ExecuteDeleteAsync(ct);
-            await db.Bookings.ExecuteDeleteAsync(ct);
-            await db.SeatHolds.ExecuteDeleteAsync(ct);
-            await db.Seats.ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SeatStatus.Available), ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+                DELETE FROM outbox_messages;
+                DELETE FROM processed_messages;
+                DELETE FROM payments;
+                DELETE FROM bookings;
+                DELETE FROM seat_holds;
+                UPDATE seats SET ""Status"" = {(int)SeatStatus.Available};", ct);
             return Results.NoContent();
-        });
+        }).WithTags(Tag);
 
         // The number the whole project is about: seats with more than one active booking.
-        g.MapGet("/stats", async (BookingDbContext db, CancellationToken ct) =>
+        app.MapGet("/api/v1/admin/stats", async (BookingDbContext db, CancellationToken ct) =>
         {
             var active = db.Bookings.Where(b => b.Status != BookingStatus.Cancelled);
             var totalBookings = await active.CountAsync(ct);
@@ -51,18 +52,18 @@ public static class AdminEndpoints
                 extraBookings = perSeat.Sum(x => x.Count - 1),
                 worstSeat = perSeat.OrderByDescending(x => x.Count).FirstOrDefault()
             });
-        });
+        }).WithTags(Tag);
 
         // Signs a callback body the way the payment provider would, for Swagger/curl demos.
-        g.MapPost("/sign-callback", async (HttpRequest http, IOptions<PaymentOptions> opt) =>
+        app.MapPost("/api/v1/admin/sign-callback", async (HttpRequest http, IOptions<PaymentOptions> opt) =>
         {
             using var ms = new MemoryStream();
             await http.Body.CopyToAsync(ms);
             return Results.Ok(new { signature = PaymentSignature.Compute(opt.Value.WebhookSecret, ms.ToArray()) });
-        });
+        }).WithTags(Tag);
 
-        g.MapPost("/expire-holds", async (HoldExpiryService svc, CancellationToken ct) =>
-            Results.Ok(new { released = await svc.SweepAsync(ct) }));
+        app.MapPost("/api/v1/admin/expire-holds", async (HoldExpiryService svc, CancellationToken ct) =>
+            Results.Ok(new { released = await svc.SweepAsync(ct) })).WithTags(Tag);
 
         return app;
     }

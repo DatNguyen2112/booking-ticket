@@ -3,6 +3,7 @@ using Booking.Api.Domain;
 using Booking.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Swashbuckle.AspNetCore.Annotations;
 
 namespace Booking.Api.Features.Holds;
 
@@ -13,9 +14,11 @@ public static class HoldEndpoints
 {
     public static IEndpointRouteBuilder MapHolds(this IEndpointRouteBuilder app)
     {
-        var g = app.MapGroup("/api/v1/seats/{seatId:guid}/hold").WithTags("Holds");
-        g.MapPost("/", HoldAsync).WithSummary("Hold a seat for 10 minutes");
-        g.MapDelete("/", ReleaseAsync).WithSummary("Release your hold");
+        const string route = "/api/v1/seats/{seatId:guid}/hold";
+        app.MapPost(route, HoldAsync).WithTags("Holds")
+            .WithMetadata(new SwaggerOperationAttribute("Hold a seat for 10 minutes"));
+        app.MapDelete(route, ReleaseAsync).WithTags("Holds")
+            .WithMetadata(new SwaggerOperationAttribute("Release your hold"));
         return app;
     }
 
@@ -24,7 +27,7 @@ public static class HoldEndpoints
         IOptions<HoldOptions> opt, TimeProvider clock, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(req.UserId))
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["userId"] = ["userId is required"] });
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["userId"] = new[] { "userId is required" } });
 
         // 1. Redis decides the winner atomically. Losers never touch the database.
         if (!await holds.TryAcquireAsync(seatId, req.UserId, opt.Value.Ttl))
@@ -34,9 +37,9 @@ public static class HoldEndpoints
         //    so the seat map shows it and the expiry job can clean it up.
         var now = clock.GetUtcNow();
         var expiresAt = now + opt.Value.Ttl;
-        var updated = await db.Seats
-            .Where(s => s.Id == seatId && s.Status == SeatStatus.Available)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SeatStatus.Held), ct);
+        var updated = await db.Database.ExecuteSqlInterpolatedAsync($@"
+            UPDATE seats SET ""Status"" = {(int)SeatStatus.Held}
+            WHERE ""Id"" = {seatId} AND ""Status"" = {(int)SeatStatus.Available}", ct);
 
         if (updated == 0)
         {
@@ -49,7 +52,7 @@ public static class HoldEndpoints
 
         db.SeatHolds.Add(new SeatHold
         {
-            Id = Guid.CreateVersion7(),
+            Id = UuidV7.NewGuid(),
             SeatId = seatId,
             UserId = req.UserId,
             CreatedAt = now,
@@ -66,10 +69,11 @@ public static class HoldEndpoints
         if (!await holds.ReleaseAsync(seatId, userId))
             return Results.NotFound();
 
-        await db.Seats
-            .Where(s => s.Id == seatId && s.Status == SeatStatus.Held)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SeatStatus.Available), ct);
-        await db.SeatHolds.Where(h => h.SeatId == seatId && h.UserId == userId).ExecuteDeleteAsync(ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+            UPDATE seats SET ""Status"" = {(int)SeatStatus.Available}
+            WHERE ""Id"" = {seatId} AND ""Status"" = {(int)SeatStatus.Held}", ct);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $@"DELETE FROM seat_holds WHERE ""SeatId"" = {seatId} AND ""UserId"" = {userId}", ct);
         return Results.NoContent();
     }
 }

@@ -7,9 +7,17 @@ namespace Booking.Api.Messaging;
 // starts (and keeps accepting payments) while RabbitMQ is down. The outbox absorbs the gap.
 // Client-side automatic recovery is off on purpose: the dispatcher reconnects on its next
 // poll and the consumer re-attaches when its channel shuts down, so there is one recovery path.
-public sealed class RabbitMqConnection(IOptions<RabbitMqOptions> options, ILogger<RabbitMqConnection> log)
-    : IAsyncDisposable
+public sealed class RabbitMqConnection : IAsyncDisposable
 {
+    private readonly IOptions<RabbitMqOptions> _options;
+    private readonly ILogger<RabbitMqConnection> _log;
+
+    public RabbitMqConnection(IOptions<RabbitMqOptions> options, ILogger<RabbitMqConnection> log)
+    {
+        _options = options;
+        _log = log;
+    }
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IConnection? _connection;
 
@@ -23,7 +31,7 @@ public sealed class RabbitMqConnection(IOptions<RabbitMqOptions> options, ILogge
             if (_connection is { IsOpen: true }) return _connection;
             if (_connection is not null) await _connection.DisposeAsync();
 
-            var o = options.Value;
+            var o = _options.Value;
             var factory = new ConnectionFactory
             {
                 HostName = o.Host,
@@ -35,7 +43,7 @@ public sealed class RabbitMqConnection(IOptions<RabbitMqOptions> options, ILogge
             };
             _connection = await factory.CreateConnectionAsync(ct);
             await DeclareTopologyAsync(_connection, o, ct);
-            log.LogInformation("Connected to RabbitMQ at {Host}:{Port}", o.Host, o.Port);
+            _log.LogInformation("Connected to RabbitMQ at {Host}:{Port}", o.Host, o.Port);
             return _connection;
         }
         finally

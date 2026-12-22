@@ -7,9 +7,15 @@
 A ticket/event booking API built around one question: **what happens when 500 people try to
 book the same seat at the same moment, and then the payment provider retries its callback 500 times?**
 
-.NET 10 · ASP.NET Core minimal APIs · EF Core 10 + Npgsql · PostgreSQL 17 · Redis · RabbitMQ · Mailpit · k6 · Testcontainers · Docker Compose · GitHub Actions
+.NET 6 · ASP.NET Core minimal APIs · EF Core 6 + Npgsql · PostgreSQL 17 · Redis · RabbitMQ · Mailpit · k6 · Testcontainers · Docker Compose · GitHub Actions
+
+> **This is the .NET 6 / C# 10 branch.** It has the same Decorator design and behaviour as the .NET 10 version.
+> What had to change is listed in [docs/vi/dotnet6.md](docs/vi/dotnet6.md) (Vietnamese).
+> .NET 6 has been out of support since 12 November 2024, so use the .NET 10 version for anything new.
 
 ## Results at a glance
+
+These figures were measured on the .NET 10 version.
 
 | Problem | Before | After |
 |---|---|---|
@@ -118,13 +124,13 @@ Or run the API from Rider / Visual Studio against the containers:
 
 ```bash
 docker compose up -d postgres redis rabbitmq mailpit
-dotnet run --project src/Booking.Api
+dotnet run --project src/Booking.Api      # needs the .NET 6 SDK; Swagger UI at http://localhost:5232/swagger
 ```
 
 ### Tests and load tests
 
 ```bash
-dotnet test                                   # 18 tests (12 integration + 6 unit), needs Docker
+dotnet test                                   # 19 tests (12 integration + 7 unit), needs Docker
 
 ./loadtests/run.sh naive 10                   # 500 concurrent bookings for one seat, 10 runs
 ./loadtests/run.sh optimistic 10              # also: pessimistic | hold
@@ -138,7 +144,7 @@ On Windows without bash, run k6 through Compose:
 ### CI
 
 Every push and PR runs:
-1. `dotnet build -warnaserror` and all 18 tests (Testcontainers integration + decorator unit tests)
+1. `dotnet build -warnaserror` and all 19 tests (Testcontainers integration + unit tests)
 2. `docker compose up --build`, then k6 bursts (100 VUs) against optimistic, pessimistic and hold,
    the payment retry storm, and the RabbitMQ outage drill
 

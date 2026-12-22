@@ -48,16 +48,17 @@ Hai chiến lược đồng thời (optimistic, pessimistic) là hai **Concrete 
 
 **Mặc định an toàn:** nếu bỏ `HoldAwareBookingDecorator`, `HoldVerified` luôn là `false`, nên ghế đang `Held` không bao giờ đặt được. Quên gắn decorator chỉ làm hệ thống khắt khe hơn, không làm nó sai.
 
-Ghép chồng decorator (viết tay để thấy rõ pattern), trong `BookingServiceRegistration.cs`:
+Ghép chồng decorator (viết tay để thấy rõ pattern), trong `BookingServiceFactory.cs`:
 
 ```csharp
 IBookingService service = core;                                   // Optimistic hoặc Pessimistic
-service = new HoldAwareBookingDecorator(service, holds);
-service = new LoggingBookingDecorator(service, strategy, logger);
-service = new MetricsBookingDecorator(service, strategy, metrics);
+service = new HoldAwareBookingDecorator(service, _holds);
+service = new LoggingBookingDecorator(service, strategy, _log);
+service = new MetricsBookingDecorator(service, strategy, _metrics);
 ```
 
-Mỗi chiến lược được đăng ký là một **keyed service** của .NET 8+ (`"optimistic"`, `"pessimistic"`), và endpoint lấy bằng `[FromKeyedServices]`.
+.NET 6 chưa có keyed services (chỉ có từ .NET 8). Vì vậy endpoint nhận `IBookingServiceFactory` và gọi
+`Create("optimistic")` hoặc `Create("pessimistic")`. Factory trả về chiến lược đã được bọc đủ decorator.
 
 ## 2. Thanh toán (Payment callback)
 
@@ -89,7 +90,7 @@ Phần "sau" của `IdempotencyDecorator` chính là bản sửa cho lỗi race 
 | Test logic hold / chữ ký | cần Postgres + Redis (Testcontainers) | unit test với fake `inner`, không cần container (`tests/.../Unit/DecoratorTests.cs`) |
 | Hành vi | | **không đổi**: 12 integration test cũ vẫn xanh, k6 vẫn 0 double booking, 1 payment, 1 email |
 
-Tổng số test: 18 (12 integration + 6 unit cho decorator).
+Tổng số test: 19 (12 integration + 6 unit cho decorator + 1 unit cho `UuidV7`).
 
 ## Khi nào **không** nên dùng Decorator
 
@@ -106,7 +107,7 @@ Cấu trúc giống nhau. Khác nhau ở mục đích: Proxy **kiểm soát truy
 Trong Chain, mỗi mắt xích có thể **tự xử lý và dừng chuỗi**. Decorator thường **luôn gọi `inner`** và chỉ thêm việc xung quanh. Ở đây `HoldAware` và `Signature` đôi khi dừng sớm, nên chúng mượn một chút tinh thần của Chain. Điều đó chấp nhận được khi việc dừng là quy tắc nghiệp vụ rõ ràng.
 
 **Sao không dùng Scrutor `services.Decorate<>()`?**
-Hoàn toàn được, và trong dự án thật mình sẽ cân nhắc. Ở đây ghép tay để người đọc thấy ngay thứ tự các lớp, không cần biết thêm thư viện. Với các chiến lược dùng keyed service, ghép tay cũng rõ ràng hơn.
+Hoàn toàn được, và trong dự án thật mình sẽ cân nhắc. Ở đây ghép tay để người đọc thấy ngay thứ tự các lớp, không cần biết thêm thư viện. Vì phải chọn chiến lược theo tên lúc chạy, ghép tay trong factory cũng rõ ràng hơn.
 
 **ASP.NET Core có dùng Decorator không?**
 Có: middleware pipeline, `DelegatingHandler` của `HttpClient`, `IEndpointFilter`, `Stream` lồng nhau (`GZipStream(BufferedStream(FileStream))`) đều là Decorator.

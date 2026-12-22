@@ -5,6 +5,7 @@ using System.Text.Json;
 using Booking.Api.Data;
 using Booking.Api.Domain;
 using Booking.Api.Features.Payments;
+using Booking.Api.Infrastructure;
 using Booking.Api.Messaging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,14 +13,21 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Booking.Api.Tests;
 
 [Collection(ApiCollection.Name)]
-public sealed class PaymentTests(ApiFixture api) : IAsyncLifetime
+public sealed class PaymentTests : IAsyncLifetime
 {
-    private readonly HttpClient _http = api.CreateClient();
+    private readonly ApiFixture _api;
+    private readonly HttpClient _http;
+
+    public PaymentTests(ApiFixture api)
+    {
+        _api = api;
+        _http = _api.CreateClient();
+    }
 
     public async Task InitializeAsync()
     {
         (await _http.PostAsync("/api/v1/admin/reset", null)).EnsureSuccessStatusCode();
-        await api.Mailpit.DeleteAsync("/api/v1/messages");
+        await _api.Mailpit.DeleteAsync("/api/v1/messages");
     }
 
     public Task DisposeAsync() => Task.CompletedTask;
@@ -32,7 +40,7 @@ public sealed class PaymentTests(ApiFixture api) : IAsyncLifetime
         var res = await CallbackAsync($"pay-{bookingId}", Body(bookingId, 150m, "succeeded"));
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
-        await using var db = api.NewDb();
+        await using var db = _api.NewDb();
         Assert.Equal(BookingStatus.Confirmed, (await db.Bookings.SingleAsync(b => b.Id == bookingId)).Status);
         Assert.Equal(1, await WaitForEmailsAsync(expected: 1));
     }
@@ -49,7 +57,7 @@ public sealed class PaymentTests(ApiFixture api) : IAsyncLifetime
         Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
         Assert.Equal(49, responses.Count(r => r.Headers.Contains(PaymentCallbackEndpoints.ReplayedHeader)));
 
-        await using var db = api.NewDb();
+        await using var db = _api.NewDb();
         Assert.Equal(1, await db.Payments.CountAsync(p => p.BookingId == bookingId));
         Assert.Equal(1, await db.OutboxMessages.CountAsync());
         Assert.Equal(1, await WaitForEmailsAsync(expected: 1));
@@ -81,7 +89,7 @@ public sealed class PaymentTests(ApiFixture api) : IAsyncLifetime
         var res = await _http.SendAsync(req);
 
         Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
-        await using var db = api.NewDb();
+        await using var db = _api.NewDb();
         Assert.Equal(0, await db.Payments.CountAsync());
     }
 
@@ -93,7 +101,7 @@ public sealed class PaymentTests(ApiFixture api) : IAsyncLifetime
 
         (await CallbackAsync($"pay-{bookingId}", Body(bookingId, 150m, "failed"))).EnsureSuccessStatusCode();
 
-        await using var db = api.NewDb();
+        await using var db = _api.NewDb();
         Assert.Equal(BookingStatus.Cancelled, (await db.Bookings.SingleAsync(b => b.Id == bookingId)).Status);
         Assert.Equal(SeatStatus.Available, (await db.Seats.SingleAsync(s => s.Id == seatId)).Status);
         Assert.Equal(0, await db.OutboxMessages.CountAsync());
@@ -102,8 +110,8 @@ public sealed class PaymentTests(ApiFixture api) : IAsyncLifetime
     [Fact]
     public async Task Consumer_ignores_a_redelivered_message()
     {
-        var consumer = api.Services.GetRequiredService<BookingConfirmedEmailConsumer>();
-        var messageId = Guid.CreateVersion7();
+        var consumer = _api.Services.GetRequiredService<BookingConfirmedEmailConsumer>();
+        var messageId = UuidV7.NewGuid();
         var msg = new BookingConfirmed(Guid.NewGuid(), SeedData.SeatId(2, 6), "dup-user", "Demo Concert", "C6", 150m, DateTimeOffset.UtcNow);
 
         var first = await consumer.HandleOnceAsync(messageId, msg, CancellationToken.None);
@@ -143,12 +151,12 @@ public sealed class PaymentTests(ApiFixture api) : IAsyncLifetime
         int total;
         do
         {
-            total = (await api.Mailpit.GetFromJsonAsync<JsonElement>("/api/v1/messages")).GetProperty("total").GetInt32();
+            total = (await _api.Mailpit.GetFromJsonAsync<JsonElement>("/api/v1/messages")).GetProperty("total").GetInt32();
             if (total >= expected) break;
             await Task.Delay(200);
         } while (DateTime.UtcNow < deadline);
 
         await Task.Delay(1500);
-        return (await api.Mailpit.GetFromJsonAsync<JsonElement>("/api/v1/messages")).GetProperty("total").GetInt32();
+        return (await _api.Mailpit.GetFromJsonAsync<JsonElement>("/api/v1/messages")).GetProperty("total").GetInt32();
     }
 }

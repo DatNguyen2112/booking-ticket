@@ -1,4 +1,5 @@
 using Booking.Api.Features.Booking.Services;
+using Swashbuckle.AspNetCore.Annotations;
 
 namespace Booking.Api.Features.Booking;
 
@@ -8,24 +9,24 @@ public static class SafeBookingEndpoints
     {
         app.MapPost("/api/v1/optimistic/seats/{seatId:guid}/book",
                 (Guid seatId, BookSeatRequest req,
-                 [FromKeyedServices(BookingServiceRegistration.Optimistic)] IBookingService svc,
-                 CancellationToken ct) => BookAsync(seatId, req, svc, ct))
+                 IBookingServiceFactory services, CancellationToken ct) =>
+                    BookAsync(seatId, req, services.Create(BookingStrategies.Optimistic), ct))
             .WithTags("Booking")
-            .WithSummary("Book with optimistic concurrency (xmin row version)");
+            .WithMetadata(new SwaggerOperationAttribute("Book with optimistic concurrency (xmin row version)"));
 
         app.MapPost("/api/v1/pessimistic/seats/{seatId:guid}/book",
                 (Guid seatId, BookSeatRequest req,
-                 [FromKeyedServices(BookingServiceRegistration.Pessimistic)] IBookingService svc,
-                 CancellationToken ct) => BookAsync(seatId, req, svc, ct))
+                 IBookingServiceFactory services, CancellationToken ct) =>
+                    BookAsync(seatId, req, services.Create(BookingStrategies.Pessimistic), ct))
             .WithTags("Booking")
-            .WithSummary("Book with a row lock (SELECT ... FOR UPDATE)");
+            .WithMetadata(new SwaggerOperationAttribute("Book with a row lock (SELECT ... FOR UPDATE)"));
         return app;
     }
 
     private static async Task<IResult> BookAsync(Guid seatId, BookSeatRequest req, IBookingService svc, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(req.UserId))
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["userId"] = ["userId is required"] });
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["userId"] = new[] { "userId is required" } });
 
         var outcome = await svc.BookAsync(new BookSeatCommand(seatId, req.UserId), ct);
         return outcome.Kind switch

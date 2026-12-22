@@ -3,9 +3,9 @@ namespace Booking.Api.Domain;
 public sealed class Event
 {
     public Guid Id { get; set; }
-    public required string Name { get; set; }
+    public string Name { get; set; } = null!;
     public DateTimeOffset StartsAt { get; set; }
-    public List<Seat> Seats { get; set; } = [];
+    public List<Seat> Seats { get; set; } = new();
 }
 
 public enum SeatStatus
@@ -20,7 +20,7 @@ public sealed class Seat
     public Guid Id { get; set; }
     public Guid EventId { get; set; }
     public Event? Event { get; set; }
-    public required string Row { get; set; }
+    public string Row { get; set; } = null!;
     public int Number { get; set; }
     public decimal Price { get; set; }
     public SeatStatus Status { get; set; }
@@ -35,7 +35,7 @@ public sealed class SeatHold
 {
     public Guid Id { get; set; }
     public Guid SeatId { get; set; }
-    public required string UserId { get; set; }
+    public string UserId { get; set; } = null!;
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }
@@ -52,7 +52,7 @@ public sealed class SeatBooking
     public Guid Id { get; set; }
     public Guid SeatId { get; set; }
     public Seat? Seat { get; set; }
-    public required string UserId { get; set; }
+    public string UserId { get; set; } = null!;
     public BookingStatus Status { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
@@ -71,10 +71,10 @@ public sealed class Payment
 {
     public Guid Id { get; set; }
     public Guid BookingId { get; set; }
-    public required string IdempotencyKey { get; set; }
+    public string IdempotencyKey { get; set; } = null!;
 
     // SHA-256 of the callback body. A replay with the same key must carry the same body.
-    public required string RequestHash { get; set; }
+    public string RequestHash { get; set; } = null!;
     public string? ProviderReference { get; set; }
     public decimal Amount { get; set; }
     public PaymentStatus Status { get; set; }
@@ -86,8 +86,8 @@ public sealed class Payment
 public sealed class OutboxMessage
 {
     public Guid Id { get; set; }
-    public required string Type { get; set; }
-    public required string Payload { get; set; }
+    public string Type { get; set; } = null!;
+    public string Payload { get; set; } = null!;
     public DateTimeOffset OccurredAt { get; set; }
     public DateTimeOffset? ProcessedAt { get; set; }
     public int Attempts { get; set; }
@@ -99,6 +99,6 @@ public sealed class OutboxMessage
 public sealed class ProcessedMessage
 {
     public Guid MessageId { get; set; }
-    public required string Consumer { get; set; }
+    public string Consumer { get; set; } = null!;
     public DateTimeOffset ProcessedAt { get; set; }
 }
